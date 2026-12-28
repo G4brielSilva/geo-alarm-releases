@@ -33,9 +33,10 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
+          trap 'echo "::error::Release failure at line $LINENO: $BASH_COMMAND"' ERR
 
           fail() {
-            printf 'ERROR: %s\n' "$*" >&2
+            printf '::error::%s\n' "$*" >&2
             exit 1
           }
 
@@ -120,19 +121,27 @@ jobs:
             fail "Could not query latest release"
           fi
 
-          gh release create "$version" \
-            --target main \
-            --draft \
-            --title "GeoAlarm ${version#v}" \
-            --notes-file NOTES.md \
-            "$apk"
-
-          release_id="$(gh release view "$version" --json databaseId --jq '.databaseId')"
+          releases="repos/${GH_REPO}/releases"
+          drafts="$(gh api "$releases" | jq --arg tag "$version" '[.[] | select(.draft and .tag_name == $tag)]')"
+          if [[ "$drafts" == '[]' ]]; then
+            release_id="$(gh api --method POST "$releases" -f tag_name="$version" \
+              -f target_commitish=main -f name="Geo Alarm ${version#v}" \
+              -f body="$(cat NOTES.md)" -F draft=true --jq .id)"
+          else
+            release_id="$(jq -er 'if length == 1 then .[0].id else error("multiple drafts") end' <<<"$drafts")"
+          fi
+          [[ "$release_id" =~ ^[0-9]+$ ]] || fail "Invalid draft ID"
+          draft="$(gh api "$releases/$release_id")"
+          if jq -e '.assets | length == 0' <<<"$draft" >/dev/null; then
+            gh api --method POST "https://uploads.github.com/repos/${GH_REPO}/releases/${release_id}/assets?name=${apk}" \
+              -H 'Content-Type: application/vnd.android.package-archive' --input "$apk" --silent
+          fi
           expected_digest="sha256:$(sha256sum "$apk" | awk '{print $1}')"
           release_json="$(gh api "repos/${GH_REPO}/releases/${release_id}")"
+          jq -e '.draft and (.assets | length == 1)' <<<"$release_json" >/dev/null || fail "Unexpected draft assets"
           uploaded_digest="$(jq -r --arg name "$apk" \
             '.assets[] | select(.name == $name) | .digest // empty' <<<"$release_json")"
           [[ "$uploaded_digest" == "$expected_digest" ]] ||
             fail "Draft release asset digest mismatch (expected $expected_digest, got ${uploaded_digest:-missing})"
 
-          gh release edit "$version" --draft=false --latest
+          gh api --method PATCH "$releases/$release_id" -F draft=false -f make_latest=true --jq .html_url
