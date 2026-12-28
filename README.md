@@ -4,7 +4,7 @@ Este repositório publica os APKs oficiais do GeoAlarm. Para baixar a versão ma
 
 ## Instalação manual
 
-Baixe o arquivo `.apk` da versão mais recente e abra-o no Android. Se já usa o Geo Alarm, instale por cima da versão anterior para manter seus dados. A partir da versão 1.0.4, você pode baixar as próximas atualizações pelo aviso no app ou em **Como funciona e privacidade → Verificar agora**. Se o Android pedir, autorize a instalação dessa origem, volte ao aplicativo e toque em **Instalar**.
+Baixe o arquivo `.apk` da versão mais recente e abra-o no Android. Se usa a versão 1.0.4 ou anterior, faça essa instalação manualmente, sem desinstalar o app, para manter seus dados. A partir da versão 1.0.5, você pode baixar as próximas atualizações pelo aviso no app ou em **Como funciona e privacidade → Verificar agora**. Se o Android pedir, autorize a instalação dessa origem, volte ao aplicativo e toque em **Instalar**.
 
 O Android pode avisar que o aplicativo foi instalado por uma fonte externa. Instale somente APKs publicados neste repositório.
 
