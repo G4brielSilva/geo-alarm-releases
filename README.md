@@ -10,7 +10,9 @@ O Android pode avisar que o aplicativo foi instalado por uma fonte externa. Inst
 
 ## Atualizações e alarmes
 
-Se já houver alarmes ativos, aguarde-os dispararem antes de atualizar o aplicativo. Não atualize enquanto precisar que esses alarmes continuem funcionando.
+A partir da versão 1.0.6, é possível atualizar pelo app com alarmes ativos ou em soneca. Se estiver usando a 1.0.5 com alarmes ativos, instale o APK manualmente por cima da versão atual. Aguarde o fim de qualquer toque antes de instalar.
+
+Durante a instalação, o monitoramento pausa e uma chegada pode passar despercebida. Evite atualizar perto do destino. Abra o app depois para conferir a retomada. No Android 11 ou posterior, a retomada automática depende da permissão opcional de localização “Permitir o tempo todo” e das restrições do aparelho.
 
 ## Privacidade
 
