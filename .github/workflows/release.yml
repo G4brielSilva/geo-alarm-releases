@@ -1,0 +1,135 @@
+name: Publish APK release
+
+on:
+  push:
+    branches:
+      - 'upload/v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-apk-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'G4brielSilva/geo-alarm-releases' && !github.event.deleted
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Validate and publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH_NAME: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          fail() {
+            printf 'ERROR: %s\n' "$*" >&2
+            exit 1
+          }
+
+          [[ "$BRANCH_NAME" =~ ^upload/v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] ||
+            fail "Branch must be exactly upload/vX.Y.Z; got: $BRANCH_NAME"
+          version="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+
+          mapfile -t branch_entries < <(
+            find . -path './.git' -prune -o \( -type f -o -type l \) -print |
+              sed 's#^\./##' | sort
+          )
+          expected_entries=(
+            '.github/workflows/release.yml'
+            'NOTES.md'
+            'README.md'
+          )
+          mapfile -t apks < <(find . -type f -name '*.apk' -printf '%P\n' | sort)
+          [[ "${#apks[@]}" -eq 1 ]] ||
+            fail "Expected exactly one root APK named GeoAlarm-X.Y.Z-5.apk; found ${#apks[@]}"
+          [[ "${apks[0]}" != */* ]] || fail "APK must be in the repository root: ${apks[0]}"
+          apk="${apks[0]}"
+          [[ "$apk" =~ ^GeoAlarm-([0-9]+\.[0-9]+\.[0-9]+)-([0-9]+)\.apk$ ]] ||
+            fail "APK filename does not match GeoAlarm-X.Y.Z-5.apk: $apk"
+          apk_version="${BASH_REMATCH[1]}"
+          version_code="${BASH_REMATCH[2]}"
+          expected_entries+=("$apk")
+          mapfile -t expected_entries < <(printf '%s\n' "${expected_entries[@]}" | sort)
+          [[ "${branch_entries[*]}" == "${expected_entries[*]}" ]] ||
+            fail "Branch must contain only README.md, .github/workflows/release.yml, NOTES.md, and the single root APK; found: ${branch_entries[*]}"
+          [[ "v${apk_version}" == "$version" ]] ||
+            fail "APK version does not match branch version $version: $apk"
+
+          [[ -f NOTES.md && ! -L NOTES.md && ! -L README.md && ! -L .github/workflows/release.yml ]] || fail "Expected regular files"
+
+          [[ -n "${ANDROID_HOME:-}" && -d "$ANDROID_HOME" ]] || fail "ANDROID_HOME is unavailable"
+          build_tools_root="${ANDROID_HOME}/build-tools"
+          [[ -d "$build_tools_root" ]] || fail "Android build-tools directory is unavailable"
+          build_tools_version="$(find "$build_tools_root" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -n1)"
+          [[ -n "$build_tools_version" ]] || fail "No installed Android build-tools version found"
+          build_tools="${build_tools_root}/${build_tools_version}"
+          apksigner="${build_tools}/apksigner"
+          aapt="${build_tools}/aapt"
+          [[ -x "$apksigner" && -x "$aapt" ]] || fail "Android build-tools 35.0.0 are incomplete"
+
+          cert_sha256="$("$apksigner" verify --print-certs "$apk" |
+            awk -F': ' '/Signer #1 certificate SHA-256 digest:/ { print tolower($2) }')"
+          [[ "$cert_sha256" == '90439b01a72811fb92b7c3c255d811a3c14da8ed1ef5e5553c2d4ae53bcaf510' ]] ||
+            fail "APK signing certificate SHA-256 did not match the trusted certificate"
+
+          badging="$("$aapt" dump badging "$apk")"
+          package_line="$(grep -m1 "^package: name='com.geoalarm.geo_alarm'" <<<"$badging" || true)"
+          [[ -n "$package_line" ]] || fail "APK package must be com.geoalarm.geo_alarm"
+          [[ "$package_line" =~ versionCode=\'([0-9]+)\' ]] ||
+            fail "Could not read APK versionCode"
+          actual_code="${BASH_REMATCH[1]}"
+          [[ "$actual_code" == "$version_code" ]] ||
+            fail "APK versionCode ($actual_code) does not match filename ($version_code)"
+          [[ "$package_line" =~ versionName=\'([^\']+)\' ]] ||
+            fail "Could not read APK versionName"
+          actual_name="${BASH_REMATCH[1]}"
+          [[ "$actual_name" == "${version#v}" ]] ||
+            fail "APK versionName ($actual_name) does not match branch ($version)"
+
+          latest_error="$(mktemp)"
+          trap 'rm -f "$latest_error"' EXIT
+          latest_json=''
+          if latest_json="$(gh api "repos/${GH_REPO}/releases/latest" 2>"$latest_error")"; then
+            latest_code=''
+            while IFS= read -r asset_name; do
+              if [[ "$asset_name" =~ ^GeoAlarm-[0-9]+\.[0-9]+\.[0-9]+-([0-9]+)\.apk$ ]]; then
+                latest_code="${BASH_REMATCH[1]}"
+                break
+              fi
+            done < <(jq -r '.assets[].name' <<<"$latest_json")
+            [[ -n "$latest_code" ]] || fail "Latest release has no APK with a valid version code"
+            (( 10#$version_code > 10#$latest_code )) ||
+              fail "Refusing downgrade: APK versionCode $version_code is below latest $latest_code"
+          elif grep -q 'HTTP 404' "$latest_error"; then
+            printf 'No published latest release yet; continuing.\n'
+          else
+            cat "$latest_error" >&2
+            fail "Could not query latest release"
+          fi
+
+          gh release create "$version" \
+            --target main \
+            --draft \
+            --title "GeoAlarm ${version#v}" \
+            --notes-file NOTES.md \
+            "$apk"
+
+          release_id="$(gh release view "$version" --json databaseId --jq '.databaseId')"
+          expected_digest="sha256:$(sha256sum "$apk" | awk '{print $1}')"
+          release_json="$(gh api "repos/${GH_REPO}/releases/${release_id}")"
+          uploaded_digest="$(jq -r --arg name "$apk" \
+            '.assets[] | select(.name == $name) | .digest // empty' <<<"$release_json")"
+          [[ "$uploaded_digest" == "$expected_digest" ]] ||
+            fail "Draft release asset digest mismatch (expected $expected_digest, got ${uploaded_digest:-missing})"
+
+          gh release edit "$version" --draft=false --latest
