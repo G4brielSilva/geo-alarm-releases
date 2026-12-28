@@ -81,10 +81,11 @@ jobs:
           aapt="${build_tools}/aapt"
           [[ -x "$apksigner" && -x "$aapt" ]] || fail "Android build-tools 35.0.0 are incomplete"
 
-          cert_sha256="$("$apksigner" verify --print-certs "$apk" |
-            awk -F': ' '/Signer #1 certificate SHA-256 digest:/ { print tolower($2) }')"
+          certs="$("$apksigner" verify --print-certs-pem "$apk")"
+          [[ "$(grep -c 'BEGIN CERTIFICATE' <<<"$certs")" == 1 ]] || fail "Expected one signing certificate ($build_tools_version)"
+          cert_sha256="$(openssl x509 -outform DER <<<"$certs" | sha256sum | cut -d' ' -f1)"
           [[ "$cert_sha256" == '90439b01a72811fb92b7c3c255d811a3c14da8ed1ef5e5553c2d4ae53bcaf510' ]] ||
-            fail "APK signing certificate SHA-256 did not match the trusted certificate"
+            fail "Unexpected signer: $cert_sha256 ($build_tools_version)"
 
           badging="$("$aapt" dump badging "$apk")"
           package_line="$(grep -m1 "^package: name='com.geoalarm.geo_alarm'" <<<"$badging" || true)"
